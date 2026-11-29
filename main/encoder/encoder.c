@@ -100,14 +100,20 @@ bool encoder_init(logger_t *logger, encoder_callback_t callback, void *context) 
 	encoder.edges = xQueueCreate(64, sizeof(encoder_edge_t));
 	if (!encoder.edges)
 		return initialization_failed("Cannot allocate rotation edge queue");
-	const gpio_config_t pins = {.pin_bit_mask = (UINT64_C(1) << CONFIG_EDL_ENCODER_A_GPIO) | (UINT64_C(1) << CONFIG_EDL_ENCODER_B_GPIO), .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE, .intr_type = GPIO_INTR_ANYEDGE};
+	const gpio_config_t pins = {
+		.pin_bit_mask = (UINT64_C(1) << CONFIG_EDL_ENCODER_A_GPIO) | (UINT64_C(1) << CONFIG_EDL_ENCODER_B_GPIO), 
+		.mode = GPIO_MODE_INPUT, 
+		.pull_up_en = GPIO_PULLUP_ENABLE, 
+		.intr_type = GPIO_INTR_ANYEDGE};
 	if (gpio_config(&pins) != ESP_OK)
 		return initialization_failed("Cannot configure A/B GPIO");
 	encoder.button_context = button_state_context_default_configuration();
 	encoder.button_context.pressed_level = 0;
 	encoder.button_context.debounce_milliseconds = CONFIG_EDL_ENCODER_DEBOUNCE_MS;
 	encoder.button_context.long_press_milliseconds = APP_ENCODER_LONG_MS;
-	button_state_machine_config_t config = button_state_machine_default_configuration(button_esp_create(&encoder.hardware, CONFIG_EDL_ENCODER_SW_GPIO), &encoder.button_context);
+	button_state_machine_config_t config = button_state_machine_default_configuration(
+		button_esp_create(&encoder.hardware, CONFIG_EDL_ENCODER_SW_GPIO),
+		 &encoder.button_context);
 	config.pull_mode = GPIO_PULL_UP;
 	config.graph = long_press_button_config_create();
 	config.logger = logger;
@@ -145,7 +151,8 @@ void encoder_poll(bool screen_off) {
 	if (button_state_machine_tick(&encoder.button) != BUTTON_RESULT_OK) {
 		/* A saturated edge queue cancels the gesture; never invent a long press. */
 		logger_warning(encoder.logger, "encoder", "Button input failed; canceling gesture and restarting capture");
-		const bool recovered = button_state_machine_stop(&encoder.button) == BUTTON_RESULT_OK && button_state_machine_start(&encoder.button) == BUTTON_RESULT_OK;
+		const bool recovered = button_state_machine_stop(&encoder.button) == BUTTON_RESULT_OK 
+		&& button_state_machine_start(&encoder.button) == BUTTON_RESULT_OK;
 		encoder.callback(encoder.context, (ui_input_t){.kind = UI_RELEASE});
 		encoder.wake_button = !gpio_get_level(CONFIG_EDL_ENCODER_SW_GPIO);
 		encoder.suppress_until = now + 50;
@@ -156,7 +163,10 @@ void encoder_poll(bool screen_off) {
 			return;
 		}
 	}
-	if (encoder.wake_button && now >= encoder.suppress_until && gpio_get_level(CONFIG_EDL_ENCODER_SW_GPIO) && !button_state_machine_is_pressed(&encoder.button) && !button_state_machine_is_raw_pressed(&encoder.button)) {
+	if (encoder.wake_button && now >= encoder.suppress_until 
+		&& gpio_get_level(CONFIG_EDL_ENCODER_SW_GPIO) 
+		&& !button_state_machine_is_pressed(&encoder.button) 
+		&& !button_state_machine_is_raw_pressed(&encoder.button)) {
 		encoder.wake_button = false;
 		encoder.callback(encoder.context, (ui_input_t){.kind = UI_RELEASE});
 	}
@@ -198,7 +208,9 @@ static bool button_edges_pending(void) {
 bool encoder_prepare_sleep(void) {
 	if (!encoder.ready || !gpio_get_level(CONFIG_EDL_ENCODER_SW_GPIO) || uxQueueMessagesWaiting(encoder.edges))
 		return false;
-	if (button_edges_pending() || button_state_machine_is_pressed(&encoder.button) || button_state_machine_is_raw_pressed(&encoder.button))
+	if (button_edges_pending() 
+	|| button_state_machine_is_pressed(&encoder.button) 
+	|| button_state_machine_is_raw_pressed(&encoder.button))
 		return false;
 	const uint8_t before = levels();
 	encoder.sleep_levels = before;
@@ -226,7 +238,10 @@ bool encoder_prepare_sleep(void) {
 		encoder_resume(false);
 		return false;
 	}
-	if (before != levels() || !gpio_get_level(CONFIG_EDL_ENCODER_SW_GPIO) || uxQueueMessagesWaiting(encoder.edges) || button_edges_pending()) {
+	if (before != levels() 
+	|| !gpio_get_level(CONFIG_EDL_ENCODER_SW_GPIO) 
+	|| uxQueueMessagesWaiting(encoder.edges) 
+	|| button_edges_pending()) {
 		encoder_resume(false);
 		return false;
 	}
