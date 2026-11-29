@@ -1,5 +1,7 @@
 # Environmental Data Logger
 
+**Release 1.0.0** — [Changelog / Історія змін](CHANGELOG.md#100---2026-11-29) · [Release notes / Опис релізу](docs/releases/1.0.0.md)
+
 Автономний реєстратор мікроклімату на ESP32-S3: вимірювання температури, вологості й тиску, локальний архів за 31 календарний день та відновлення роботи після програмних зависань.
 
 **C · ESP-IDF 6.1 · FreeRTOS · SPI · I²C · UART · Light Sleep**
