@@ -2,3 +2,5 @@ CompileFlags:
   CompilationDatabase: C:\Users\Work\AppData\Roaming\Volk\ESP-IDE\WorkSpace\Environmental_Data_Logger\build
   Remove: [-m*, -f*]
   BuiltinHeaders: QueryDriver
+  Add: [-mcpu=esp32s3, '-resource-dir=C:/Espressif/tools/esp-clang/esp-21.1.3_20260408/esp-clang/lib/clang/21',
+    -isystem, 'C:/Espressif/tools/xtensa-esp-elf/esp-15.2.0_20251204/xtensa-esp-elf/picolibc/include']
