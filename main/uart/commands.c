@@ -42,12 +42,18 @@ bool command_parse(char *line, app_command_t *command) {
 			command->kind = APP_ERASE;
 		else if (!strcmp(tokens[0], "help"))
 			command->kind = APP_HELP;
+		else if (!strcmp(tokens[0], "sleep"))
+			command->kind = APP_SLEEP;
 		else if (!strcmp(tokens[0], "read")) {
 			command->kind = APP_READ;
 			command->first = UINT32_MAX;
 			command->count = 16;
 		} else
 			return false;
+		return true;
+	}
+	if (count == 2 && !strcmp(tokens[0], "read") && (!strcmp(tokens[1], "RAM") || !strcmp(tokens[1], "ram"))) {
+		command->kind = APP_READ_RAM;
 		return true;
 	}
 	if (count == 2 && !strcmp(tokens[0], "log")) {

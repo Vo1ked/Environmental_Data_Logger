@@ -1,4 +1,4 @@
 CompileFlags:
-  CompilationDatabase: E:\Embedded\Environmental_Data_Logger\build
+  CompilationDatabase: C:\Users\Work\AppData\Roaming\Volk\ESP-IDE\WorkSpace\Environmental_Data_Logger\build
   Remove: [-m*, -f*]
   BuiltinHeaders: QueryDriver

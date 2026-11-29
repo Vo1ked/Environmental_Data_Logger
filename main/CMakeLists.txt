@@ -1,6 +1,9 @@
 idf_component_register(
     SRCS
         "main.c"
+        "encoder/encoder.c"
+        "encoder/rotary.c"
+        "ui/ui.c"
         "time/app_time.c"
         "sensor/sensor.c"
         "display/display.c"
@@ -13,7 +16,7 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES
         climate_bme280 rts_ds1307 oled_SSD1306 i2c_esp spi_esp
-        uart uart_esp logger time_counter esp_partition esp_hw_support
+        uart uart_esp logger time_counter esp_partition esp_hw_support button_esp button_state_machine
         esp_driver_gpio esp_driver_uart esp_system esp_timer
 )
 

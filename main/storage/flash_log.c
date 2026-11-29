@@ -20,6 +20,14 @@ typedef struct flash_state_t {
 	day_slot_t slots[APP_ARCHIVE_DAYS];
 	int active;
 	uint8_t buffer[APP_BUFFER_SIZE];
+	/* Private browse snapshot; UART read RAM never overwrites this session. */
+	uint8_t ram_snapshot[APP_BUFFER_SIZE];
+	app_read_page_t page;
+	uint32_t view_id, view_generation, view_total;
+	uint32_t cursor_index, cursor_position;
+	unsigned cursor_age;
+	uint64_t cursor_previous;
+	bool view_ram;
 } flash_state_t;
 
 static void progress(flash_state_t *state) {
@@ -46,7 +54,7 @@ static void totals(flash_state_t *state) {
 static bool header_valid(const uint32_t header[8], unsigned slot) { return header[0] == DAY_MAGIC && header[1] == 2 && header[2] >= 10957 && header[2] < 47482 && header[2] % APP_ARCHIVE_DAYS == slot && header[3] == ~header[2] && header[4] == APP_DAY_SLOT_SIZE && header[5] == APP_RECORD_SIZE && header[6] == record_crc32((const uint8_t *)header, 24) && header[7] == DAY_COMMITTED; }
 
 static bool scan(flash_state_t *state) {
-	state->status = (app_storage_status_t){0};
+	state->status = (app_storage_status_t){.generation = state->status.generation + 1};
 	memset(state->slots, 0, sizeof(state->slots));
 	state->active = -1;
 	state->partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, APP_PARTITION_LABEL);
@@ -122,6 +130,7 @@ static bool scan(flash_state_t *state) {
 }
 
 static bool erase_slot(flash_state_t *state, unsigned slot) {
+	++state->status.generation;
 	/* Retire the header sector before touching the remaining sectors of the day. */
 	for (unsigned offset = 0; offset < APP_DAY_SLOT_SIZE; offset += APP_FLASH_SECTOR_SIZE) {
 		state->status.error = esp_partition_erase_range(state->partition, slot * APP_DAY_SLOT_SIZE + offset, APP_FLASH_SECTOR_SIZE);
@@ -246,6 +255,12 @@ static bool erase(flash_state_t *state) {
 	return scan(state);
 }
 
+static bool print_record(app_t *app, uint32_t index, const app_record_t *record) {
+	char time[40];
+	app_time_format_uart(record->timestamp, time, sizeof(time));
+	return app_print(app, pdMS_TO_TICKS(500), "%" PRIu32 ", %s: T = %.1f C H = %.1f%% P = %" PRIu32 " mmHg\r\n", index, time, record->temperature / 100.0, record->humidity / 100.0, record->pressure);
+}
+
 static bool read_records(app_t *app, flash_state_t *state, const flash_request_t *request) {
 	if (!state->partition || state->status.error != ESP_OK || !request->count || request->count > APP_READ_MAX_RECORDS)
 		return false;
@@ -276,9 +291,7 @@ static bool read_records(app_t *app, flash_state_t *state, const flash_request_t
 				previous = record.timestamp;
 				if (index++ < first)
 					continue;
-				char time[40];
-				app_time_format_uart(record.timestamp, time, sizeof(time));
-				if (!app_print(app, pdMS_TO_TICKS(500), "%" PRIu32 ", %s: T = %.1f C H = %.1f%% P = %" PRIu32 " mmHg\r\n", index - 1, time, record.temperature / 100.0, record.humidity / 100.0, record.pressure))
+				if (!print_record(app, index - 1, &record))
 					return false;
 				++printed;
 				progress(state);
@@ -286,6 +299,103 @@ static bool read_records(app_t *app, flash_state_t *state, const flash_request_t
 		}
 	}
 	return app_print(app, pdMS_TO_TICKS(500), "READ END: %" PRIu32 " record(s); RAM entries excluded\r\n", printed);
+}
+
+static bool read_ram(app_t *app, flash_state_t *state) {
+	/* This worker owns the live buffer: it is stable for the whole UART command. */
+	for (uint32_t i = 0; i < state->status.buffered; ++i) {
+		app_record_t record;
+		if (!record_decode(state->buffer + i * APP_RECORD_SIZE, &record) || !print_record(app, i, &record))
+			return false;
+		progress(state);
+	}
+	return app_print(app, pdMS_TO_TICKS(500), "READ RAM END: %" PRIu32 " record(s); buffer retained\r\n", state->status.buffered);
+}
+
+static bool view_page(flash_state_t *state, const flash_request_t *request, app_read_page_t *reply) {
+	const bool opening = request->operation == FLASH_VIEW_FLASH || request->operation == FLASH_VIEW_RAM;
+	if (opening) {
+		state->view_id = request->view_id;
+		state->view_generation = state->status.generation;
+		state->view_ram = request->operation == FLASH_VIEW_RAM;
+		state->view_total = state->view_ram ? state->status.buffered : state->status.records;
+		if (state->view_ram)
+			memcpy(state->ram_snapshot, state->buffer, sizeof(state->ram_snapshot));
+	}
+	*reply = (app_read_page_t){.view_id = request->view_id, .total = state->view_total};
+	if (request->view_id != state->view_id)
+		return false;
+	if (!state->view_ram && state->view_generation != state->status.generation) {
+		reply->changed = true;
+		return true;
+	}
+	if (!state->view_ram && (!state->partition || state->status.error != ESP_OK))
+		return false;
+	const uint32_t wanted = opening ? (state->view_total ? state->view_total - 1 : 0) : request->first;
+	const uint32_t first = wanted / APP_VIEW_RECORDS * APP_VIEW_RECORDS;
+	if (opening || first != state->page.first || state->page.view_id != request->view_id) {
+		state->page = (app_read_page_t){.view_id = request->view_id, .total = state->view_total, .first = first};
+		state->cursor_age = APP_ARCHIVE_DAYS;
+		state->cursor_index = state->cursor_position = 0;
+		state->cursor_previous = 0;
+	}
+	app_read_page_t *page = &state->page;
+	if (!state->view_total)
+		page->ready = true;
+	else if (wanted >= state->view_total)
+		return false;
+	if (state->view_ram && !page->ready) {
+		while (page->count < APP_VIEW_RECORDS && first + page->count < state->view_total) {
+			if (!record_decode(state->ram_snapshot + (first + page->count) * APP_RECORD_SIZE, &page->records[page->count]))
+				return false;
+			++page->count;
+		}
+		page->ready = true;
+	}
+	/* At most 64 physical records per request. Manager can append a due sample
+	 * between chunks, even when corrupt entries require a slow path. */
+	unsigned budget = 64;
+	while (!page->ready && state->cursor_age && budget) {
+		const uint32_t day = state->slots[state->active].day - (state->cursor_age - 1);
+		const unsigned slot = day % APP_ARCHIVE_DAYS;
+		const day_slot_t *entry = &state->slots[slot];
+		if (!entry->valid || entry->day != day || (!state->cursor_position && state->cursor_index + entry->records <= first)) {
+			if (entry->valid && entry->day == day)
+				state->cursor_index += entry->records;
+			--state->cursor_age;
+			continue;
+		}
+		/* Scanned, densely valid slots allow direct seeking; damaged slots retain
+		 * exactly the CRC/chronology filtering used by the archive scan. */
+		if (!state->cursor_position && entry->used == entry->records && first > state->cursor_index) {
+			state->cursor_position = first - state->cursor_index;
+			state->cursor_index = first;
+		}
+		if (state->cursor_position >= entry->used) {
+			--state->cursor_age;
+			state->cursor_position = 0;
+			state->cursor_previous = 0;
+			continue;
+		}
+		uint8_t bytes[APP_RECORD_SIZE];
+		if (!read_bytes(state, slot * APP_DAY_SLOT_SIZE + APP_DAY_HEADER_SIZE + state->cursor_position * APP_RECORD_SIZE, bytes, sizeof(bytes)))
+			return false;
+		++state->cursor_position;
+		--budget;
+		app_record_t record;
+		if (!record_decode(bytes, &record) || record.timestamp / 86400U != day || (state->cursor_previous && record.timestamp / APP_LOG_INTERVAL_SECONDS <= state->cursor_previous / APP_LOG_INTERVAL_SECONDS))
+			continue;
+		state->cursor_previous = record.timestamp;
+		if (state->cursor_index++ < first)
+			continue;
+		page->records[page->count++] = record;
+		page->ready = page->count == APP_VIEW_RECORDS || first + page->count == state->view_total;
+	}
+	if (!page->ready && !state->cursor_age)
+		return false;
+	app_watchdog_progress(state->watchdog, APP_WATCHDOG_FLASH);
+	*reply = *page;
+	return true;
 }
 
 void flash_task(void *argument) {
@@ -312,6 +422,14 @@ void flash_task(void *argument) {
 			break;
 		case FLASH_READ:
 			reply.success = read_records(app, &state, &request);
+			break;
+		case FLASH_READ_RAM:
+			reply.success = read_ram(app, &state);
+			break;
+		case FLASH_VIEW_FLASH:
+		case FLASH_VIEW_RAM:
+		case FLASH_VIEW_PAGE:
+			reply.success = view_page(&state, &request, &reply.data.flash.page);
 			break;
 		}
 		reply.data.flash.operation = request.operation;

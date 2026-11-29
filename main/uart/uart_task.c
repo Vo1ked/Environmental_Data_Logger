@@ -152,7 +152,9 @@ void uart_task(void *argument) {
 		pump(&state);
 		app_watchdog_progress(&app->watchdog, APP_WATCHDOG_UART);
 		uart_control_t control;
-		if (xQueueReceive(app->uart_controls, &control, 0) == pdTRUE && control == UART_PREPARE_SLEEP) {
+		if (xQueueReceive(app->uart_controls, &control, 0) == pdTRUE && (control == UART_PREPARE_SLEEP || control == UART_PREPARE_SLEEP_NOW)) {
+			if (control == UART_PREPARE_SLEEP_NOW)
+				state.active_until = 0;
 			app_event_t reply = {.kind = EVENT_UART_PAUSED};
 			const uint64_t deadline = app_now_ms() + 1500;
 			while (app_now_ms() >= state.active_until && (state.tx_busy || uxQueueMessagesWaiting(app->uart_output)) && app_now_ms() < deadline) {

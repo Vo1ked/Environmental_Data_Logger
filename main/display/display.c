@@ -1,6 +1,7 @@
 #include "app.h"
 #include "font.h"
 #include "time/app_time.h"
+#include "ui/ui.h"
 #include "volk_core/devices/oled_SSD1306.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -23,7 +24,7 @@ static void text(oled_SSD1306_t *oled, int x, int y, const char *value, unsigned
 	}
 }
 
-static void draw(oled_SSD1306_t *oled, const display_request_t *view) {
+static void draw_status(oled_SSD1306_t *oled, const display_request_t *view) {
 	char line[32], date[24] = "---- -- -- --:--:--";
 	const app_sample_t *sample = &view->sample;
 	const char *mode = view->storage.error ? "ERROR" : view->logging ? "ON" : "OFF";
@@ -49,10 +50,79 @@ static void draw(oled_SSD1306_t *oled, const display_request_t *view) {
 	text(oled, 0, 56, line, 1);
 }
 
+static void hold_bar(oled_SSD1306_t *oled, unsigned percent) {
+	for (unsigned x = 0; x < 128U * percent / 100U; ++x)
+		for (unsigned y = 61; y < 64; ++y)
+			oled_SSD1306_set_pixel(oled, x, y, true);
+}
+
+static void draw(oled_SSD1306_t *oled, const display_request_t *view) {
+	const app_ui_view_t *ui = &view->ui;
+	char line[32];
+	oled_SSD1306_clear(oled, false);
+	switch (ui->screen) {
+	case SCREEN_STATUS:
+		draw_status(oled, view);
+		break;
+	case SCREEN_MENU:
+		snprintf(line, sizeof(line), "MENU %u/%u LOG:%s", ui->menu + 1, ui_menu_count(), view->logging ? "ON" : "OFF");
+		text(oled, 0, 0, line, 1);
+		text(oled, 12, 17, ui_menu_label((ui->menu + ui_menu_count() - 1) % ui_menu_count()), 1);
+		for (int y = 29; y < 36; ++y)
+			oled_SSD1306_set_pixel(oled, 2, y, true);
+		text(oled, 12, 29, ui_menu_label(ui->menu), 1);
+		text(oled, 12, 41, ui_menu_label((ui->menu + 1) % ui_menu_count()), 1);
+		text(oled, 0, 53, "HOLD: OK CLICK: BACK", 1);
+		hold_bar(oled, ui->hold_percent);
+		break;
+	case SCREEN_CONFIRM_ERASE:
+		text(oled, 0, 0, "ERASE FLASH + RAM?", 1);
+		text(oled, 0, 16, "Cannot undo", 1);
+		text(oled, 0, 30, ui->confirm_delete ? "Cancel   [DELETE]" : "[Cancel]  DELETE", 1);
+		text(oled, 0, 49, "HOLD: OK CLICK: BACK", 1);
+		hold_bar(oled, ui->hold_percent);
+		break;
+	case SCREEN_READ:
+		snprintf(line, sizeof(line), "%s %" PRIu32 "/%" PRIu32, ui->ram ? "RAM" : "FLASH", ui->total ? ui->index + 1 : 0, ui->total);
+		text(oled, 0, 0, line, 1);
+		if (ui->loading)
+			text(oled, 0, 24, "Loading...", 1);
+		else if (!ui->total)
+			text(oled, 0, 24, "No records", 1);
+		else {
+			char date[24];
+			app_time_format(ui->record.timestamp, date, sizeof(date), true);
+			text(oled, 0, 16, date, 1);
+			snprintf(line, sizeof(line), "T:%.2f C H:%.1f%%", ui->record.temperature / 100.0, ui->record.humidity / 100.0);
+			text(oled, 0, 28, line, 1);
+			snprintf(line, sizeof(line), "P:%" PRIu32 " mmHg", ui->record.pressure);
+			text(oled, 0, 39, line, 1);
+		}
+		text(oled, 0, 48, ui->ram ? "RAM SNAPSHOT" : "TURN: PREV / NEXT", 1);
+		text(oled, 0, 57, "CLICK: EXIT", 1);
+		break;
+	case SCREEN_HELP:
+		text(oled, 0, 0, "ENCODER HELP", 1);
+		text(oled, 0, 16, "TURN: SELECT / READ", 1);
+		text(oled, 0, 28, "HOLD: EXECUTE", 1);
+		text(oled, 0, 40, "CLICK: STATUS", 1);
+		text(oled, 0, 56, "sleep: SCREEN OFF", 1);
+		break;
+	case SCREEN_MESSAGE:
+		text(oled, 0, 0, "RESULT", 1);
+		text(oled, 0, 24, ui->message, 1);
+		text(oled, 0, 56, "CLICK: STATUS", 1);
+		break;
+	case SCREEN_OFF:
+		break;
+	}
+}
+
 void display_task(void *argument) {
 	app_t *app = argument;
 	static oled_SSD1306_t oled;
 	bool available = false;
+	bool powered = true;
 	uint64_t retry_at = 0;
 	ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 	display_request_t view;
@@ -66,11 +136,23 @@ void display_task(void *argument) {
 					available = oled_SSD1306_init(&oled, &config) == I2C_RESULT_OK;
 					if (available)
 						available = oled_SSD1306_set_contrast(&oled, CONFIG_EDL_OLED_CONTRAST) == I2C_RESULT_OK;
+					powered = true;
 				}
 			}
 			if (available) {
-				draw(&oled, &view);
-				available = oled_SSD1306_update(&oled) == I2C_RESULT_OK;
+				if (view.ui.screen == SCREEN_OFF) {
+					available = oled_SSD1306_set_power(&oled, false) == I2C_RESULT_OK;
+					if (available)
+						powered = false;
+				} else {
+					draw(&oled, &view);
+					available = oled_SSD1306_update(&oled) == I2C_RESULT_OK;
+					if (available && !powered) {
+						available = oled_SSD1306_set_power(&oled, true) == I2C_RESULT_OK;
+						if (available)
+							powered = true;
+					}
+				}
 			}
 			xSemaphoreGive(app->i2c_mutex);
 			if (!available)

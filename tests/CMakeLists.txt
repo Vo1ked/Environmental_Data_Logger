@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.16)
+project(edl_host_tests C)
+set(CMAKE_C_STANDARD 11)
+enable_testing()
+
+add_executable(test_ui test_ui.c support/stubs.c
+    ../main/ui/ui.c ../main/encoder/rotary.c ../main/uart/commands.c)
+add_executable(test_storage test_storage.c support/stubs.c ../main/storage/record.c)
+foreach(target test_ui test_storage)
+    target_include_directories(${target} PRIVATE support ../main)
+    if(MSVC)
+        target_compile_definitions(${target} PRIVATE strtok_r=strtok_s _CRT_SECURE_NO_WARNINGS)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
+    endif()
+    add_test(NAME ${target} COMMAND ${target})
+endforeach()

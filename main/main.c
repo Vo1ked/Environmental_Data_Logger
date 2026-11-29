@@ -48,7 +48,9 @@ bool app_i2c_ready(app_t *app) {
 
 static bool pins_valid(void) {
 	const int outputs[] = {CONFIG_EDL_SDA_GPIO, CONFIG_EDL_SCL_GPIO, CONFIG_EDL_MOSI_GPIO, CONFIG_EDL_SCLK_GPIO, CONFIG_EDL_CS_GPIO, CONFIG_EDL_UART_TX_GPIO};
-	const int pins[] = {CONFIG_EDL_SDA_GPIO, CONFIG_EDL_SCL_GPIO, CONFIG_EDL_MOSI_GPIO, CONFIG_EDL_SCLK_GPIO, CONFIG_EDL_CS_GPIO, CONFIG_EDL_UART_TX_GPIO, CONFIG_EDL_MISO_GPIO, CONFIG_EDL_UART_RX_GPIO};
+	const int pins[] = {CONFIG_EDL_SDA_GPIO, CONFIG_EDL_SCL_GPIO, CONFIG_EDL_MOSI_GPIO, CONFIG_EDL_SCLK_GPIO, CONFIG_EDL_CS_GPIO, CONFIG_EDL_UART_TX_GPIO, CONFIG_EDL_MISO_GPIO, CONFIG_EDL_UART_RX_GPIO, CONFIG_EDL_ENCODER_A_GPIO, CONFIG_EDL_ENCODER_B_GPIO, CONFIG_EDL_ENCODER_SW_GPIO};
+	if (CONFIG_EDL_ENCODER_STEPS != 2 && CONFIG_EDL_ENCODER_STEPS != 4)
+		return false;
 	for (size_t i = 0; i < sizeof(outputs) / sizeof(outputs[0]); ++i)
 		if (!GPIO_IS_VALID_OUTPUT_GPIO(outputs[i]))
 			return false;
@@ -67,7 +69,7 @@ void app_main(void) {
 	const esp_reset_reason_t reset_reason = esp_reset_reason();
 	ESP_LOGI("boot", "Reset reason=%d%s", (int)reset_reason, reset_reason == ESP_RST_TASK_WDT ? " (Task WDT)" : reset_reason == ESP_RST_INT_WDT ? " (Interrupt WDT)" : reset_reason == ESP_RST_PANIC ? " (panic)" : "");
 	if (!pins_valid()) {
-		printf("Environmental Data Logger: invalid or overlapping GPIO configuration\n");
+		printf("Environmental Data Logger: invalid GPIO or encoder configuration\n");
 		return;
 	}
 	setenv("TZ", CONFIG_EDL_TIMEZONE, 1);
@@ -86,7 +88,7 @@ void app_main(void) {
 	const uint32_t stacks[] = {6144, 4096, 6144, 6144, 6144};
 	bool ready = app.events && app.sensor_requests && app.display_requests && app.flash_requests && app.uart_controls && app.uart_output && app.i2c_mutex;
 	if (ready)
-		ready = logger_init(&app.logger, &logger_config) && logger_add_log_tag(&app.logger, "app");
+		ready = logger_init(&app.logger, &logger_config) && logger_add_log_tag(&app.logger, "app") && logger_add_log_tag(&app.logger, "encoder") && logger_add_log_tag(&app.logger, "button");
 	for (unsigned i = 0; ready && i < 5; ++i)
 		ready = xTaskCreate(functions[i], names[i], stacks[i], &app, i == 4 ? 3 : 2, &tasks[i]) == pdPASS;
 	if (!ready) {

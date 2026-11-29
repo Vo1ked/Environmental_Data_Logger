@@ -1,7 +1,7 @@
 #pragma once
 #include "sdkconfig.h"
 
-/* Archive cadence; measurements and OLED refresh remain at 1 Hz. */
+/* Archive cadence; measurements and the visible status screen run at 1 Hz. */
 #define APP_LOG_INTERVAL_SECONDS 30U
 #define APP_SAMPLE_PERIOD_MS 1000U
 #define APP_FLASH_SECTOR_SIZE 4096U
@@ -19,6 +19,8 @@
 #define APP_COMMAND_SIZE 96U
 #define APP_UART_ACTIVE_MS 30000U
 #define APP_READ_MAX_RECORDS 256U
+#define APP_UI_IDLE_MS ((uint64_t)CONFIG_EDL_UI_IDLE_SECONDS * 1000U)
+#define APP_ENCODER_LONG_MS CONFIG_EDL_ENCODER_LONG_MS
 
 /* Application deadlines precede the separate 5 s TWDT panic timeout. */
 #define APP_WATCHDOG_SENSOR_MS 3000U

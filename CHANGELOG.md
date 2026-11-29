@@ -1,5 +1,13 @@
 # Changelog / Історія змін
 
+## Unreleased
+
+- Encoder A/B/SW with OLED command menu, hold progress, erase confirmation and a 60-second screen timeout.
+- Flash archive browsing and stable RAM snapshots on OLED; new UART `read RAM` / `read ram` command.
+- `sleep` from UART and the menu; GPIO wake-up, release-before-sleep handling and continued background logging.
+- Bounded flash browsing requests, pending measurement priority, host regression tests and hardware acceptance scenarios.
+- Енкодер, підтвердження очищення, перегляд flash/RAM та команда `sleep`; підключення описано в [docs/encoder.md](docs/encoder.md).
+
 ## 1.0.0 - 2026-11-29
 
 ### English

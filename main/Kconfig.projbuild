@@ -1,4 +1,38 @@
 menu "Environmental Data Logger"
+config EDL_ENCODER_A_GPIO
+    int "Encoder A / CLK GPIO"
+    range 0 48
+    default 4
+config EDL_ENCODER_B_GPIO
+    int "Encoder B / DT GPIO"
+    range 0 48
+    default 5
+config EDL_ENCODER_SW_GPIO
+    int "Encoder button SW GPIO (active low)"
+    range 0 48
+    default 6
+config EDL_ENCODER_REVERSE
+    bool "Reverse encoder rotation"
+    default n
+config EDL_ENCODER_STEPS
+    int "Quadrature transitions per detent (2 or 4)"
+    range 2 4
+    default 4
+    help
+        Use 4 for a full quadrature cycle per detent, 2 for half-cycle encoders.
+        The value 3 is rejected at startup.
+config EDL_ENCODER_DEBOUNCE_MS
+    int "Button debounce (milliseconds)"
+    range 5 100
+    default 20
+config EDL_ENCODER_LONG_MS
+    int "Long press threshold (milliseconds)"
+    range 1000 5000
+    default 1000
+config EDL_UI_IDLE_SECONDS
+    int "OLED idle timeout (seconds)"
+    range 10 3600
+    default 60
 config EDL_SDA_GPIO
     int "I2C SDA (RTC + OLED)"
     range 0 48

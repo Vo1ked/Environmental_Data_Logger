@@ -1,8 +1,10 @@
 #include "app.h"
+#include "encoder/encoder.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
 #include "esp_system.h"
 #include "time/app_time.h"
+#include "ui/ui.h"
 #include <inttypes.h>
 #include <stdio.h>
 
@@ -12,7 +14,13 @@ typedef struct manager_t {
 	bool logging, loaded, uart_ready, oled_ready;
 	bool sensor_busy, display_busy, flash_busy, pausing, dirty;
 	uint64_t next_sample, next_log, next_sleep_attempt;
+	uint64_t display_retry_at;
 	uint32_t sleeps, sleep_errors, missed_cycles, skipped_logs;
+	app_t *app;
+	app_ui_t ui;
+	bool flash_local, append_pending;
+	uint32_t flash_feedback_session;
+	app_record_t pending_record;
 } manager_t;
 
 static void supervise(app_t *app) {
@@ -38,6 +46,7 @@ static void status(app_t *app, const manager_t *manager) {
 	app_print(app, 0, "LOG %s; N=%u s; saved=%" PRIu32 "; RAM=%" PRIu32 "/%u; occupied=%" PRIu32 "/%" PRIu32 " B; invalid=%" PRIu32 "; flash=%s\r\n", mode(manager), APP_LOG_INTERVAL_SECONDS, manager->storage.records, manager->storage.buffered, APP_BUFFER_RECORDS, manager->storage.used_bytes, manager->storage.size, manager->storage.invalid_records, esp_err_to_name(manager->storage.error));
 	app_print(app, 0, "RTC=%s BME280=%s OLED=%s; Light Sleep=%" PRIu32 "; sleep errors=%" PRIu32 "; missed cycles=%" PRIu32 "; skipped logs=%" PRIu32 "; busy sensor/display/flash=%u/%u/%u\r\n", manager->sample.rtc_valid ? "OK" : "ERROR", manager->sample.climate_valid ? "OK" : "ERROR", manager->oled_ready ? "OK" : "ERROR", manager->sleeps, manager->sleep_errors, manager->missed_cycles,
 			  manager->skipped_logs, manager->sensor_busy, manager->display_busy, manager->flash_busy);
+	app_print(app, 0, "Screen=%s; encoder A/B/SW=%d/%d/%d; idle=%d s\r\n", manager->ui.view.screen == SCREEN_OFF ? "OFF" : "ON", CONFIG_EDL_ENCODER_A_GPIO, CONFIG_EDL_ENCODER_B_GPIO, CONFIG_EDL_ENCODER_SW_GPIO, CONFIG_EDL_UI_IDLE_SECONDS);
 	if (manager->sample.rtc_valid) {
 		char time[40];
 		app_time_format_uart(manager->sample.record.timestamp, time, sizeof(time));
@@ -55,6 +64,7 @@ static bool request_flash(app_t *app, manager_t *manager, const flash_request_t 
 		return false;
 	}
 	manager->flash_busy = true;
+	manager->flash_local = false;
 	return true;
 }
 
@@ -70,39 +80,61 @@ static bool request_sensor(app_t *app, manager_t *manager, const sensor_request_
 	return true;
 }
 
+static void feedback(app_t *app, manager_t *manager, bool local, const char *text) {
+	if (local)
+		ui_message(&manager->ui, text, app_now_ms());
+	else
+		app_print(app, 0, "%s\r\n", text);
+}
+
 static void command(app_t *app, manager_t *manager, const app_command_t *command) {
+	if (command->kind != APP_SLEEP)
+		manager->ui.force_sleep = false;
 	if (command->kind == APP_HELP) {
-		app_print(app, 0, "status | log on | log off | flush | erase | read [first count]\r\ntime set YYYY-MM-DDTHH:MM:SSZ | help\r\nread: last 16 by default, count 1..256, saved entries only. erase deletes logdata and RAM.\r\n");
+		if (command->local) {
+			ui_status(&manager->ui);
+			manager->ui.view.screen = SCREEN_HELP;
+		} else
+			app_print(app, 0, "status | log on | log off | flush | erase | sleep\r\nread [first count] | read RAM | time set YYYY-MM-DDTHH:MM:SSZ | help\r\nread: last 16, count 1..256, saved only. read RAM: pending entries. erase deletes flash and RAM.\r\n");
 		return;
 	}
 	if (command->kind == APP_STATUS) {
-		status(app, manager);
+		if (command->local)
+			ui_status(&manager->ui);
+		else
+			status(app, manager);
+		return;
+	}
+	if (command->kind == APP_SLEEP) {
+		if (!command->local && !app_print(app, 0, "OK: sleep\r\n"))
+			return;
+		ui_sleep(&manager->ui, true);
 		return;
 	}
 	if (!manager->loaded) {
-		app_print(app, 0, "BUSY: startup scan\r\n");
+		feedback(app, manager, command->local, "BUSY: startup scan");
 		return;
 	}
 	if (command->kind == APP_LOG_OFF) {
 		manager->logging = false;
 		manager->dirty = true;
-		app_print(app, 0, "OK: logging OFF; RAM retained, use flush before power-off\r\n");
+		feedback(app, manager, command->local, command->local ? "Logging OFF" : "OK: logging OFF; RAM retained, use flush before power-off");
 		return;
 	}
 	if (command->kind == APP_LOG_ON) {
 		if (manager->storage.error) {
-			app_print(app, 0, "ERROR: storage unavailable; inspect status, read or erase\r\n");
+			feedback(app, manager, command->local, command->local ? "Storage unavailable" : "ERROR: storage unavailable");
 			return;
 		}
 		if (manager->flash_busy) {
-			app_print(app, 0, "BUSY: flash operation; retry log on\r\n");
+			feedback(app, manager, command->local, "BUSY: flash operation");
 			return;
 		}
 		if (!manager->logging)
 			manager->next_log = app_now_ms() + APP_LOG_INTERVAL_SECONDS * UINT64_C(1000);
 		manager->logging = true;
 		manager->dirty = true;
-		app_print(app, 0, "OK: logging ON\r\n");
+		feedback(app, manager, command->local, "OK: logging ON");
 		return;
 	}
 	if (command->kind == APP_TIME_SET) {
@@ -111,15 +143,37 @@ static void command(app_t *app, manager_t *manager, const app_command_t *command
 			app_print(app, 0, "BUSY: sensor operation; retry time set\r\n");
 		return;
 	}
-	flash_request_t request = {.operation = command->kind == APP_ERASE ? FLASH_ERASE : command->kind == APP_READ ? FLASH_READ : FLASH_FLUSH, .first = command->first, .count = command->count};
-	if (!request_flash(app, manager, &request)) {
-		app_print(app, 0, "BUSY: flash operation; retry command\r\n");
+	if (command->local && (command->kind == APP_READ || command->kind == APP_READ_RAM)) {
+		ui_open_read(&manager->ui, command->kind == APP_READ_RAM);
 		return;
+	}
+	if (command->local && command->kind == APP_FLUSH && !manager->storage.error && !manager->storage.buffered && !manager->flash_busy && !manager->append_pending) {
+		ui_message(&manager->ui, "Buffer empty", app_now_ms());
+		return;
+	}
+	flash_request_t request = {.operation = command->kind == APP_ERASE ? FLASH_ERASE : command->kind == APP_READ ? FLASH_READ : command->kind == APP_READ_RAM ? FLASH_READ_RAM : FLASH_FLUSH, .first = command->first, .count = command->count};
+	if (!request_flash(app, manager, &request)) {
+		feedback(app, manager, command->local, "BUSY: flash operation");
+		return;
+	}
+	manager->flash_local = command->local;
+	if (command->local) {
+		ui_message(&manager->ui, request.operation == FLASH_ERASE ? "Erasing..." : "Saving...", app_now_ms());
+		manager->ui.message_until = UINT64_MAX;
+		manager->flash_feedback_session = manager->ui.session;
 	}
 	if (request.operation == FLASH_ERASE) {
 		manager->logging = false;
+		manager->append_pending = false;
 		manager->dirty = true;
 	}
+}
+
+static void encoder_input(void *context, ui_input_t input) {
+	manager_t *manager = context;
+	app_command_t selected;
+	if (ui_input(&manager->ui, input, app_now_ms(), &selected))
+		command(manager->app, manager, &selected);
 }
 
 static void sensor_result(app_t *app, manager_t *manager, const app_event_t *event) {
@@ -141,9 +195,14 @@ static void sensor_result(app_t *app, manager_t *manager, const app_event_t *eve
 	if (manager->logging && now >= manager->next_log) {
 		manager->next_log += ((now - manager->next_log) / (APP_LOG_INTERVAL_SECONDS * UINT64_C(1000)) + 1) * APP_LOG_INTERVAL_SECONDS * UINT64_C(1000);
 		const flash_request_t request = {.operation = FLASH_APPEND, .record = manager->sample.record};
-		if (!event->success || !request_flash(app, manager, &request)) {
+		if (!event->success) {
 			++manager->skipped_logs;
-			logger_warning(&app->logger, "app", "Log interval skipped: invalid measurement or storage busy");
+			logger_warning(&app->logger, "app", "Log interval skipped: invalid measurement");
+		} else if (!request_flash(app, manager, &request)) {
+			if (manager->append_pending)
+				++manager->skipped_logs;
+			manager->pending_record = manager->sample.record;
+			manager->append_pending = true;
 		}
 	}
 }
@@ -152,8 +211,16 @@ static void flash_result(app_t *app, manager_t *manager, const app_event_t *even
 	app_watchdog_end(&app->watchdog, APP_WATCHDOG_FLASH);
 	supervise(app);
 	manager->flash_busy = false;
+	const uint32_t old_generation = manager->storage.generation;
 	manager->storage = event->data.flash.status;
 	manager->dirty = true;
+	const flash_operation_t operation_kind = event->data.flash.operation;
+	const bool viewing = operation_kind == FLASH_VIEW_FLASH || operation_kind == FLASH_VIEW_RAM || operation_kind == FLASH_VIEW_PAGE;
+	const bool reading = viewing || operation_kind == FLASH_READ || operation_kind == FLASH_READ_RAM;
+	if (viewing)
+		ui_read_result(&manager->ui, &event->data.flash.page, event->success, app_now_ms());
+	if (manager->ui.view.screen == SCREEN_READ && !manager->ui.view.ram && !manager->ui.read_open && old_generation != manager->storage.generation)
+		ui_message(&manager->ui, "Archive changed", app_now_ms());
 	if (event->data.flash.operation == FLASH_SCAN) {
 		manager->loaded = true;
 		if (manager->storage.last_valid) {
@@ -162,15 +229,19 @@ static void flash_result(app_t *app, manager_t *manager, const app_event_t *even
 			logger_log(&app->logger, "app", "Archive restored; showing last saved measurement");
 		}
 		logger_log(&app->logger, "app", "Startup scan complete; type status for storage details");
-	} else if (event->data.flash.operation != FLASH_APPEND) {
-		const char *operation = event->data.flash.operation == FLASH_ERASE ? "erase; logging remains OFF" : event->data.flash.operation == FLASH_FLUSH ? "flush" : "read";
-		app_print(app, 0, "%s: %s; saved=%" PRIu32 ", RAM=%" PRIu32 "\r\n", event->success ? "OK" : "ERROR", operation, manager->storage.records, manager->storage.buffered);
+	} else if (operation_kind != FLASH_APPEND && !viewing) {
+		const char *operation = operation_kind == FLASH_ERASE ? "erase; logging remains OFF" : operation_kind == FLASH_FLUSH ? "flush" : operation_kind == FLASH_READ_RAM ? "read RAM" : "read";
+		if (manager->flash_local) {
+			if (manager->ui.session == manager->flash_feedback_session)
+				ui_message(&manager->ui, event->success ? (operation_kind == FLASH_ERASE ? "Erased; logging OFF" : "Saved") : "Storage error", app_now_ms());
+		} else
+			app_print(app, 0, "%s: %s; saved=%" PRIu32 ", RAM=%" PRIu32 "\r\n", event->success ? "OK" : "ERROR", operation, manager->storage.records, manager->storage.buffered);
 		if (event->data.flash.operation == FLASH_ERASE && event->success && manager->sample.archived)
 			manager->sample = (app_sample_t){0};
 	}
 	if (manager->storage.error)
 		manager->logging = false;
-	if (!event->success && event->data.flash.operation != FLASH_READ) {
+	if (!event->success && !reading) {
 		manager->logging = false;
 		logger_error(&app->logger, "app", "Storage operation failed; logging stopped, RAM retained where possible");
 	}
@@ -189,7 +260,7 @@ static void finish_sleep(app_t *app, manager_t *manager, bool paused) {
 	supervise(app);
 	uart_control_t resume = UART_RESUME_TIMER;
 	uint64_t now = app_now_ms();
-	if (manager->uart_ready && !manager->sensor_busy && !manager->display_busy && !manager->flash_busy && !manager->dirty && uxQueueMessagesWaiting(app->events) == 0 && uxQueueMessagesWaiting(app->uart_output) == 0 && manager->next_sample > now + 5) {
+	if (manager->ui.view.screen == SCREEN_OFF && !manager->ui.pressed && manager->uart_ready && !manager->sensor_busy && !manager->display_busy && !manager->flash_busy && !manager->dirty && !manager->ui.dirty && !manager->append_pending && uxQueueMessagesWaiting(app->events) == 0 && uxQueueMessagesWaiting(app->uart_output) == 0 && manager->next_sample > now + 5 && encoder_prepare_sleep()) {
 		uint64_t duration = manager->next_sample - now;
 		if (duration > APP_MAX_SLEEP_MS)
 			duration = APP_MAX_SLEEP_MS;
@@ -203,6 +274,7 @@ static void finish_sleep(app_t *app, manager_t *manager, bool paused) {
 		} else {
 			++manager->sleep_errors;
 		}
+		encoder_resume(result == ESP_OK && (esp_sleep_get_wakeup_causes() & (1U << ESP_SLEEP_WAKEUP_GPIO)));
 		manager->next_sleep_attempt = result == ESP_OK ? app_now_ms() : app_now_ms() + 5000;
 	}
 	app_watchdog_begin(&app->watchdog, APP_WATCHDOG_UART, APP_WATCHDOG_UART_MS);
@@ -215,14 +287,21 @@ static void finish_sleep(app_t *app, manager_t *manager, bool paused) {
 void manager_task(void *argument) {
 	app_t *app = argument;
 	ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-	manager_t manager = {.logging = true, .next_sample = app_now_ms(), .next_log = app_now_ms() + APP_LOG_INTERVAL_SECONDS * UINT64_C(1000)};
+	manager_t manager = {.app = app, .logging = true, .next_sample = app_now_ms(), .next_log = app_now_ms() + APP_LOG_INTERVAL_SECONDS * UINT64_C(1000)};
+	ui_init(&manager.ui, app_now_ms());
+	if (!encoder_init(&app->logger, encoder_input, &manager)) {
+		logger_error(&app->logger, "encoder", "Input unavailable; measurements and UART continue, Light Sleep disabled");
+		ui_message(&manager.ui, "Encoder unavailable", app_now_ms());
+	}
 	const flash_request_t initial = {.operation = FLASH_SCAN};
 	ESP_ERROR_CHECK(request_flash(app, &manager, &initial) ? ESP_OK : ESP_FAIL);
 	for (;;) {
 		/* Must run even during startup scan and UART sleep handshake. */
 		supervise(app);
+		encoder_poll(manager.ui.view.screen == SCREEN_OFF);
+		ui_tick(&manager.ui, app_now_ms());
 		app_event_t event;
-		if (xQueueReceive(app->events, &event, pdMS_TO_TICKS(20)) == pdTRUE) {
+		if (xQueueReceive(app->events, &event, pdMS_TO_TICKS(10)) == pdTRUE) {
 			switch (event.kind) {
 			case EVENT_SENSOR:
 				sensor_result(app, &manager, &event);
@@ -246,6 +325,7 @@ void manager_task(void *argument) {
 				if (manager.oled_ready != event.success)
 					logger_log(&app->logger, "app", event.success ? "OLED available" : "OLED unavailable; other tasks continue");
 				manager.oled_ready = event.success;
+				manager.display_retry_at = event.success ? 0 : app_now_ms() + 5000;
 				break;
 			}
 		}
@@ -253,6 +333,11 @@ void manager_task(void *argument) {
 		if (manager.pausing || !manager.loaded)
 			continue;
 		const uint64_t now = app_now_ms();
+		if (manager.append_pending && !manager.flash_busy) {
+			const flash_request_t request = {.operation = FLASH_APPEND, .record = manager.pending_record};
+			if (manager.storage.error || request_flash(app, &manager, &request))
+				manager.append_pending = false;
+		}
 		if (now >= manager.next_sample) {
 			const uint64_t periods = (now - manager.next_sample) / APP_SAMPLE_PERIOD_MS + 1;
 			manager.next_sample += periods * APP_SAMPLE_PERIOD_MS;
@@ -261,27 +346,38 @@ void manager_task(void *argument) {
 			if (!request_sensor(app, &manager, &request))
 				++manager.missed_cycles;
 		}
-		if (manager.dirty && !manager.display_busy) {
-			const display_request_t view = {.sample = manager.sample, .storage = manager.storage, .logging = manager.logging};
+		/* Live samples update STATUS only; they must not overwrite menus or wake OLED. */
+		if (manager.ui.view.screen != SCREEN_STATUS)
+			manager.dirty = false;
+		if (manager.display_retry_at && now >= manager.display_retry_at)
+			manager.ui.dirty = true;
+		if ((manager.dirty || manager.ui.dirty) && !manager.display_busy && now >= manager.display_retry_at) {
+			const display_request_t view = {.sample = manager.sample, .storage = manager.storage, .logging = manager.logging, .ui = manager.ui.view};
 			app_watchdog_begin(&app->watchdog, APP_WATCHDOG_DISPLAY, APP_WATCHDOG_DISPLAY_MS);
 			if (xQueueSend(app->display_requests, &view, 0) == pdTRUE) {
 				manager.display_busy = true;
 				manager.dirty = false;
+				manager.ui.dirty = false;
 			} else {
 				app_watchdog_end(&app->watchdog, APP_WATCHDOG_DISPLAY);
 			}
 		}
-		const bool idle = !manager.sensor_busy && !manager.display_busy && !manager.flash_busy && !manager.dirty;
-		if (idle && manager.uart_ready && now >= manager.next_sleep_attempt && manager.next_sample > now + 20 && !uxQueueMessagesWaiting(app->events)) {
+		flash_request_t browse;
+		if (!manager.sensor_busy && !manager.flash_busy && !manager.append_pending && (!manager.logging || manager.next_log > now + 100) && ui_read_request(&manager.ui, &browse))
+			(void)request_flash(app, &manager, &browse);
+		const bool idle = !manager.sensor_busy && !manager.display_busy && !manager.flash_busy && !manager.dirty && !manager.ui.dirty && !manager.append_pending;
+		if (idle && manager.ui.view.screen == SCREEN_OFF && !manager.ui.pressed && manager.uart_ready && now >= manager.next_sleep_attempt && manager.next_sample > now + 20 && !uxQueueMessagesWaiting(app->events)) {
 			/* With workers idle no producer can race the logger barrier. Complete
 			 * an older timed-out marker first, then establish a fresh boundary. */
 			bool flushed = logger_flush(&app->logger, pdMS_TO_TICKS(100));
 			if (flushed)
 				flushed = logger_flush(&app->logger, pdMS_TO_TICKS(100));
 			if (flushed) {
-				const uart_control_t control = UART_PREPARE_SLEEP;
+				const uart_control_t control = manager.ui.force_sleep ? UART_PREPARE_SLEEP_NOW : UART_PREPARE_SLEEP;
 				app_watchdog_begin(&app->watchdog, APP_WATCHDOG_SLEEP, APP_WATCHDOG_SLEEP_MS);
 				manager.pausing = xQueueSend(app->uart_controls, &control, 0) == pdTRUE;
+				if (manager.pausing)
+					manager.ui.force_sleep = false;
 				if (!manager.pausing)
 					app_watchdog_end(&app->watchdog, APP_WATCHDOG_SLEEP);
 			}
