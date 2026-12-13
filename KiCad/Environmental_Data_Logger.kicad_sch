@@ -501,7 +501,7 @@
 					)
 				)
 			)
-			(property "Value" ""
+			(property "Value" "KY-040"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -511,7 +511,7 @@
 					)
 				)
 			)
-			(property "Footprint" ""
+			(property "Footprint" "EDL:KY_040_Module_Row5"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -6533,7 +6533,7 @@
 		(dnp no)
 		(fields_autoplaced yes)
 		(uuid "e80d8cc0-f9fd-459b-aaa1-b2561f91bac2")
-		(property "Reference" "M2"
+		(property "Reference" "M5"
 			(at 143.51 60.9599 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6544,7 +6544,7 @@
 				(justify right)
 			)
 		)
-		(property "Value" ""
+		(property "Value" "KY-040"
 			(at 129.54 60.96 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6554,7 +6554,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "EDL:KY_040_Module_Row5"
 			(at 129.54 60.96 0)
 			(hide yes)
 			(show_name no)
@@ -6605,7 +6605,7 @@
 		(instances
 			(project "Environmental_Data_Logger"
 				(path "/00312c57-20e6-48e3-8808-307c8d4bf376"
-					(reference "M2")
+					(reference "M5")
 					(unit 1)
 				)
 			)

@@ -1,0 +1,182 @@
+(footprint "KY_040_Module_Row5"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "KY-040 encoder breakout, 5-pin 2.54 mm row; mechanical fit and header orientation must be checked against the actual module")
+	(tags "KY-040 rotary encoder module")
+	(property "Reference" "Encoder"
+		(at -13.5 -4.5 0)
+		(layer "F.SilkS")
+		(uuid "2b1d28ce-bcf3-4624-b2fb-0c44198d084d")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "KY_040_Encoder"
+		(at -11 18.5 0)
+		(layer "F.Fab")
+		(uuid "e5ef441e-d618-4009-a51a-93c81ef9468c")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "7dc312ca-5d9f-4b57-9724-22b6468cd5f3")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "6d00a680-374a-4019-b1db-dacd38305225")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(attr through_hole)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start 10 -2.3)
+		(end 13.8 -2.3)
+		(stroke
+			(width 0.15)
+			(type default)
+		)
+		(layer "F.SilkS")
+		(uuid "44347fe6-549e-4779-97b3-fd29a419b70b")
+	)
+	(fp_rect
+		(start -25 -3.5)
+		(end 14.25 17)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(fill no)
+		(layer "F.CrtYd")
+		(uuid "28cae79e-3f80-4d89-b715-9a86b539e450")
+	)
+	(fp_rect
+		(start -24.5 -3)
+		(end 2 16.5)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "310e0f9f-fbee-4c66-a77b-fe508a54e880")
+	)
+	(fp_circle
+		(center -19.5 13.5)
+		(end -18 13.5)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "96791daf-1560-4847-8576-52962b821fea")
+	)
+	(fp_circle
+		(center -13.75 4.75)
+		(end -10.25 4.75)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "f4cbe815-d5a2-4750-8495-fec84064994a")
+	)
+	(fp_circle
+		(center -3 13.5)
+		(end -1.5 13.5)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "8429fa53-d426-4ef0-8118-1dc1c0fa10cd")
+	)
+	(fp_text user "CLK  DT  SW  +  GND"
+		(at 9.5 5 90)
+		(layer "F.Fab")
+		(uuid "d6a838ca-c115-400a-b9fd-49fd65aa0145")
+		(effects
+			(font
+				(size 0.8 0.8)
+				(thickness 0.12)
+			)
+		)
+	)
+	(pad "1" thru_hole rect
+		(at 12 0)
+		(size 1.8 1.8)
+		(drill 1)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "40092954-fa9d-4a78-acc6-b839c2727703")
+	)
+	(pad "2" thru_hole circle
+		(at 12 2.54)
+		(size 1.8 1.8)
+		(drill 1)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "2c775e57-f76f-49a8-a42c-ee7f8eefd6dd")
+	)
+	(pad "3" thru_hole circle
+		(at 12 5.08)
+		(size 1.8 1.8)
+		(drill 1)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "e1d58ee3-6426-426b-a1ea-282b6a27a8d7")
+	)
+	(pad "4" thru_hole circle
+		(at 12 7.62)
+		(size 1.8 1.8)
+		(drill 1)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "edfae15f-ef5c-4402-a740-dcb0035346df")
+	)
+	(pad "5" thru_hole circle
+		(at 12 10.16)
+		(size 1.8 1.8)
+		(drill 1)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "b34f9755-cd79-42e4-be78-dd7ab448ba0c")
+	)
+	(embedded_fonts no)
+	(model "${KIPRJMOD}/Models/Encoder KY-040.STEP"
+		(offset
+			(xyz 1 -6.5 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz -90 -0 -90)
+		)
+	)
+)

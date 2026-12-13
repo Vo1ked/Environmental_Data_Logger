@@ -678,7 +678,7 @@
 				)
 			)
 		)
-		(property "Value" ""
+		(property "Value" "KY-040"
 			(at 0 0 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -688,7 +688,7 @@
 				)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "EDL:KY_040_Module_Row5"
 			(at 0 0 0)
 			(show_name no)
 			(do_not_autoplace no)
